@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "playwright": {
+      "command": "playwright-mcp",
+      "args": ["--headless", "--isolated", "--output-dir", "."],
+      "env": {
+        "PLAYWRIGHT_MCP_BROWSER": "${PLAYWRIGHT_MCP_BROWSER:-chrome}",
+        "PLAYWRIGHT_MCP_SANDBOX": "${PLAYWRIGHT_MCP_SANDBOX:-true}"
+      },
+      "cwd": "${CODE_MODE_WORKSPACE:-./workspace}"
+    },
+    "filesystem": {
+      "command": "mcp-server-filesystem",
+      "args": ["."],
+      "cwd": "${CODE_MODE_WORKSPACE:-./workspace}"
+    }
+  },
+  "codeMode": {
+    "excludeTools": ["playwright_browser_run_code_unsafe"],
+    "maxToolCalls": 50,
+    "timeoutSeconds": 120
+  }
+}

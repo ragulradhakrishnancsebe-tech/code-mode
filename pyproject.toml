@@ -1,0 +1,35 @@
+[project]
+name = "code-mode"
+version = "0.1.0"
+description = "Expose any set of MCP servers through one FastMCP Code Mode server"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "fastmcp[code-mode]>=4.2.11",
+]
+
+[project.scripts]
+code-mode = "code_mode:main"
+
+[build-system]
+requires = ["uv_build>=0.12.5,<0.13.0"]
+build-backend = "uv_build"
+
+[tool.uv]
+# Prefer an installed (python.org, signed) Python; falls back to uv's own build.
+# Windows Smart App Control blocks DLLs in uv's unsigned Python builds.
+python-preference = "system"
+# Copy packages into .venv instead of hard-linking them. In a OneDrive folder, hard
+# links let OneDrive lock files in the uv cache that other projects share.
+link-mode = "copy"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
