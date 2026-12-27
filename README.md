@@ -8,43 +8,71 @@ That code runs in FastMCP's Monty sandbox. The server itself runs in Docker, or
 [directly on your computer](#run-without-docker). Playwright and filesystem are
 configured in `mcp.json`; adding another server needs no code.
 
-## Setup
+## How to use it
 
-You need Docker running, and [uv](https://docs.astral.sh/uv/) for the demo.
+You need [Git](https://git-scm.com/) and [Docker](https://docs.docker.com/get-docker/),
+with Docker running. The commands work in PowerShell, macOS and Linux shells.
+
+**1. Get the code**
+
+```shell
+git clone https://github.com/ragulradhakrishnancsebe-tech/code-mode.git
+cd code-mode
+```
+
+**2. Build the image**
 
 ```shell
 docker build -t code-mode .
-uv run python examples/demo.py
 ```
-
-The demo opens a page with Playwright and saves it to `workspace/demo.md` with the
-filesystem server.
 
 Build again after changing `mcp.json`, `requirements.txt`, the `Dockerfile` or
 anything in `src`.
 
-## Start and stop the server
-
-Run this in the project folder, then connect to `http://127.0.0.1:8000/mcp`:
+**3. Start the server**
 
 ```shell
 docker run -d --rm --init --name code-mode -p 127.0.0.1:8000:8000 -v "${PWD}/workspace:/workspace" code-mode --transport http --host 0.0.0.0
 ```
 
-For Claude Code, run this once:
+It listens on `http://127.0.0.1:8000/mcp`. There is no authentication, and all HTTP
+clients share the same browser, so keep `127.0.0.1` in the `-p` option.
+
+**4. Connect your MCP client**
+
+For Claude Code, run this once, in the project where you want to use it:
 
 ```shell
 claude mcp add --transport http code-mode http://127.0.0.1:8000/mcp
 ```
 
-To stop the server:
+For other clients, add an HTTP server with the address from step 3.
+
+**5. Ask for something**
+
+Start a new session in your client and ask in plain words, for example:
+
+> Use code-mode to open https://example.com and save the page text to example.md.
+
+The file appears in the `workspace` folder. That is the only folder on your computer
+that the tools can use.
+
+**6. Stop the server**
 
 ```shell
 docker stop code-mode
 ```
 
-Start it again after restarting Docker or the computer. There is no authentication,
-and all HTTP clients share the same browser, so keep `127.0.0.1` in the `-p` option.
+Repeat step 3 to start it again, also after restarting Docker or the computer.
+
+### Try it without an MCP client
+
+With [uv](https://docs.astral.sh/uv/) installed, the demo runs after step 2. It starts
+its own container, opens a page with Playwright and saves it to `workspace/demo.md`:
+
+```shell
+uv run python examples/demo.py
+```
 
 ## Let the MCP client start the server
 
