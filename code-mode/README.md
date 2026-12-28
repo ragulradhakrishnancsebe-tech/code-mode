@@ -17,7 +17,7 @@ with Docker running. The commands work in PowerShell, macOS and Linux shells.
 
 ```shell
 git clone https://github.com/ragulradhakrishnancsebe-tech/code-mode.git
-cd code-mode
+cd code-mode/code-mode
 ```
 
 **2. Build the image**
