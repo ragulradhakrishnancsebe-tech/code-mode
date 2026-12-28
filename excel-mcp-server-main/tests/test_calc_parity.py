@@ -1,0 +1,274 @@
+"""Calculator behaviour pinned from what Microsoft Excel 16 returned (see formula_golden.json)."""
+
+from collections.abc import Mapping
+from typing import Any
+
+from openpyxl import Workbook
+from openpyxl.worksheet.filters import FilterColumn, Filters
+from openpyxl.worksheet.worksheet import Worksheet
+
+from excel_mcp.calc.engine import Engine
+from excel_mcp.calc.values import ExcelError
+from excel_mcp.xlfn import add_prefixes
+
+
+def calculate(
+    formula: str,
+    cells: Mapping[str, Any] | None = None,
+    hidden: tuple[int, ...] = (),
+    filtered: bool = False,
+) -> Any:
+    workbook = Workbook()
+    sheet: Worksheet = workbook.active  # pyright: ignore[reportAssignmentType]
+    for ref, value in (cells or {}).items():
+        sheet[ref] = value
+    for row in hidden:
+        sheet.row_dimensions[row].hidden = True
+    if filtered:
+        sheet.auto_filter.ref = "A1:A8"
+        sheet.auto_filter.filterColumn.append(FilterColumn(colId=0, filters=Filters(filter=["1"])))
+    sheet["Z100"] = add_prefixes(formula)
+    value = Engine(Workbook(), workbook).calculate(sheet, 100, 26)
+    return value.code if isinstance(value, ExcelError) else value
+
+
+def test_literals_keep_their_first_15_digits() -> None:
+    assert calculate("=GCD(9007199254740993,3)") == 3
+    assert calculate('=GCD(VALUE("9007199254740993"),3)') == 3
+    assert calculate("=0.99999999999999999*1E15") == 999999999999999
+    assert calculate("=1234567890123456.7*10") == 1.23456789012345e16
+
+
+def test_a_cell_keeps_every_digit_it_holds() -> None:
+    assert calculate("=A1-0.123456789012346", {"A1": 0.12345678901234568}) != 0
+
+
+def test_multiplication_flushes_denormals_and_addition_keeps_them() -> None:
+    assert calculate("=2.5E-308*0.5") == 0
+    assert calculate("=3E-308-2.5E-308") == 3e-308 - 2.5e-308
+    assert calculate("=-0") == 0 and str(calculate("=-0")) == "0.0"
+    assert calculate("=EXP(-720)") > 0 and calculate("=EXP(-720)*1") == 0
+
+
+def test_text_of_a_number_rounds_to_15_digits() -> None:
+    assert calculate('="x"&((1000000000000000+234567890123456)*100)') == "x123456789012346000"
+
+
+def test_approximate_search_runs_excels_bisection_on_unsorted_data() -> None:
+    assert calculate("=MATCH(4,{1,2,4,1,7,1,4,1},1)") == 7
+    assert calculate("=MATCH(5,{6,4,8,1,8},-1)") == 1
+    assert calculate("=XMATCH(4,{5,4,3,4,2,5,9},0,2)") == 2
+    assert calculate('=MATCH(3,{"e",3,"c","e",1},1)') == 5
+    assert calculate("=VLOOKUP(9,{3;7;1;2;9;2;6},1,TRUE)") == 6
+
+
+def test_a_blank_key_and_whole_column_sizes() -> None:
+    assert calculate("=MATCH(B1,A1:A3,0)", {"A1": 0, "A3": 5}) == 1
+    assert calculate("=MATCH(B1,A1:A3,0)", {"A1": 4, "A3": 5}) == "#N/A"
+    assert calculate("=ROWS(A:A)") == 1048576
+    assert calculate("=COLUMNS(1:1)") == 16384
+    assert calculate("=INDEX(A:A,2000)", {"A1": 1}) == 0
+
+
+def test_undefined_names_and_references() -> None:
+    assert calculate("=ROWS(Orders)") == "#NAME?"
+    assert calculate("=ISREF(A1:B2)") is True
+    assert calculate("=ISREF(A1:B2*2)") is False
+    assert calculate("=ISREF(INDEX(A1:C3,2,2))") is True
+    assert calculate("=SUM(A1:A3 A2:B2)", {"A1": 1, "A2": 2, "A3": 4}) == 2
+    assert (
+        calculate("=ISREF(A1:A2 B1:B2)") == "#NULL!" or calculate("=SUM(A1:A2 B1:B2)") == "#NULL!"
+    )
+
+
+def test_subtotal_counts_manually_hidden_rows_but_not_filtered_ones() -> None:
+    cells = {f"A{row}": row * 10 for row in range(1, 6)}
+    assert calculate("=SUBTOTAL(9,A1:A5)", cells, hidden=(3,)) == 150
+    assert calculate("=SUBTOTAL(109,A1:A5)", cells, hidden=(3,)) == 120
+    assert calculate("=SUBTOTAL(9,A1:A5)", cells, hidden=(3,), filtered=True) == 120
+
+
+def test_datedif_month_and_year_cycles() -> None:
+    assert calculate('=DATEDIF(DATE(2024,1,31),DATE(2024,3,1),"MD")') == -1
+    assert calculate('=DATEDIF(DATE(2023,12,25),DATE(2024,1,5),"MD")') == 11
+    assert calculate('=DATEDIF(DATE(2020,3,1),DATE(2024,2,29),"YD")') == 365
+    assert calculate('=DATEDIF(DATE(2024,1,1),DATE(2024,3,1),"X")') == "#NUM!"
+
+
+def test_the_1900_calendar() -> None:
+    assert [calculate(f"={f}(0)") for f in ("YEAR", "MONTH", "DAY", "WEEKDAY")] == [1900, 1, 0, 7]
+    assert calculate("=DAY(60)") == 29 and calculate("=WEEKDAY(1)") == 1
+    assert calculate("=YEAR(2958466)") == "#NUM!"
+
+
+def test_text_formats() -> None:
+    assert calculate('=TEXT(1234.5678,"0.0E+00")') == "1.2E+03"
+    assert calculate('=TEXT(1234.5678,"# ?/?")') == "1234 4/7"
+    assert calculate('=TEXT(0.5,"##0.0E+0")') == "500.0E-3"
+    assert calculate('=TEXT(1234.5,"[Red]0")') == "1235"
+    assert calculate('=TEXT(1234.5678,"#,##0.00")') == "1,234.57"
+    assert calculate('=TEXT(1.5,"[h]:mm")') == "36:00"
+    assert calculate('=TEXT(-1,"[<0]""neg""0;0")') == "neg1"
+    assert calculate('=TEXT(1/3,"General")') == "0.333333333"
+    assert calculate('=TEXT(0,"yyyy-mm-dd")') == "1900-01-00"
+
+
+def test_text_of_text_reads_only_the_text_section() -> None:
+    # Another language in a numeric section does not touch text.
+    assert calculate('=TEXT("Cafe","[$$-es-CO]#,##0")') == "Cafe"
+    assert calculate('=TEXT("Cafe","[$$-es-CO]#,##0;@"" kg""")') == "Cafe kg"
+    assert calculate('=TEXT("Cafe","0;0;@"" kg""")') == "Cafe kg"
+
+
+def test_mround_rounds_the_quotient_to_14_decimal_places() -> None:
+    assert calculate("=MROUND(2.05,0.1)") == 2.1
+    assert calculate("=MROUND(6.05,1.1)") == 6.6000000000000005
+    assert calculate("=MROUND(8.25,1.1)") == 8.8
+    assert calculate("=MROUND(-1.025,-0.05)") == -1.05
+    assert calculate("=MROUND(0.2835,0.003)") == 0.28200000000000003
+    assert calculate("=MROUND(10.885,0.07)") == 10.850000000000001
+    assert calculate("=MROUND(12.565,0.07)") == 12.530000000000001
+    assert calculate("=MROUND(0.00405,0.0001)") == 0.004
+    assert calculate("=MROUND(A1,1)", {"A1": 1.4999999999999951}) == 2
+    assert calculate("=MROUND(A1,1)", {"A1": 1.499999999999995}) == 1
+
+
+def test_take_keeps_all_rows_when_the_row_count_is_omitted() -> None:
+    cells = {"A1": 1, "B1": 2, "C1": 3, "A2": 4, "B2": 5, "C2": 6, "A3": 7, "B3": 8, "C3": 9}
+    assert calculate("=SUM(TAKE({1,2,3;4,5,6;7,8,9},,2))") == 27
+    assert calculate("=SUM(TAKE(A1:C3,,2))", cells) == 27
+    assert calculate("=ROWS(TAKE(A1:C3,,2))", cells) == 3
+    assert calculate("=COLUMNS(TAKE(A1:C3,,2))", cells) == 2
+    assert calculate("=SUM(TAKE({1,2,3;4,5,6;7,8,9},,-1))") == 18
+    assert calculate("=SUM(TAKE({1,2,3;4,5,6;7,8,9},2,))") == 21
+    assert calculate("=TAKE({1,2,3;4,5,6;7,8,9},0,2)") == "#CALC!"
+    assert calculate("=TAKE({1,2,3;4,5,6;7,8,9},,0)") == "#CALC!"
+    assert calculate("=TAKE(A1:C3,2,0)", cells) == "#CALC!"
+    assert calculate("=TAKE(A1:C3,0.5,2)", cells) == "#CALC!"
+    assert calculate("=TAKE(A1:C3,E1,2)", cells) == "#CALC!"
+
+
+def test_sort_defaults_omitted_index_and_order_to_one() -> None:
+    # Excel presumes sort_index 1 and ascending order when either is omitted,
+    # so the descending form leaves the index empty between the commas.
+    assert calculate('=TEXTJOIN(",",TRUE,SORT({3;1;2},,-1))') == "3,2,1"
+    assert calculate('=TEXTJOIN(",",TRUE,SORT({3,1,2},1,,TRUE))') == "1,2,3"
+    assert calculate('=TEXTJOIN(",",TRUE,SORT({3,1,2},,1,TRUE))') == "1,2,3"
+    assert calculate('=TEXTJOIN(",",TRUE,SORT({3,1,2},,,TRUE))') == "1,2,3"
+    # Only an omission defaults. An explicit 0, empty or blank text, and a
+    # blank cell (which reads as 0) are all values Excel rejects here.
+    for given in ("0", '""', '" "', "E1"):
+        assert calculate(f"=SORT({{3;1;2}},{given},-1)") == "#VALUE!"
+        assert calculate(f"=SORT({{3;1;2}},1,{given})") == "#VALUE!"
+    assert calculate("=SORT({3;1;2},E1,-1)", {"E1": 0}) == "#VALUE!"
+    assert calculate("=SORT({3;1;2},1,E1)", {"E1": ""}) == "#VALUE!"
+    assert calculate("=SORT({3;1;2},E1,-1)", {"E1": " "}) == "#VALUE!"
+    # An error argument propagates instead of defaulting or masking it, even
+    # beside an omitted argument or an otherwise invalid one.
+    assert calculate("=SORT({3;1;2},1/0,-1)") == "#DIV/0!"
+    assert calculate("=SORT({3;1;2},1,NA())") == "#N/A"
+    assert calculate("=SORT({3;1;2},,NA())") == "#N/A"
+    assert calculate("=SORT({3;1;2},NA(),)") == "#N/A"
+    assert calculate("=SORT({3;1;2},0,NA())") == "#N/A"
+    assert calculate("=SORT({3;1;2},1,1,#REF!)") == "#REF!"
+
+
+def test_sortby_defaults_an_omitted_order_to_ascending() -> None:
+    # Like SORT, an omitted sort_order defaults to ascending, whether it is
+    # the trailing argument or left empty before a later key.
+    assert calculate('=TEXTJOIN(",",TRUE,SORTBY({3;1;2},{3;1;2},))') == "1,2,3"
+    assert calculate('=TEXTJOIN(",",TRUE,SORTBY({"a";"b";"c"},{2;1;2},,{3;2;1},-1))') == "b,a,c"
+    # An explicit 0, empty or blank text, and a blank cell still give #VALUE!,
+    # and an error order propagates.
+    for given in ("0", '""', '" "', "E1"):
+        assert calculate(f"=SORTBY({{3;1;2}},{{3;1;2}},{given})") == "#VALUE!"
+    assert calculate("=SORTBY({3;1;2},{3;1;2},NA())") == "#N/A"
+
+
+def test_drop_and_take_read_counts_like_excel() -> None:
+    grid = "{1,2,3;4,5,6;7,8,9}"
+    assert calculate(f"=DROP({grid},-5)") == "#CALC!"
+    assert calculate(f"=DROP({grid},1,-5)") == "#CALC!"
+    assert calculate(f"=SUM(DROP({grid},-2))") == 6
+    assert calculate(f'=TAKE({grid},0,"x")') == "#VALUE!"
+    assert calculate(f'=DROP({grid},3,"x")') == "#VALUE!"
+
+
+def test_roman_boolean_forms() -> None:
+    assert calculate("=ROMAN(499,TRUE)") == "CDXCIX"
+    assert calculate("=ROMAN(499,A1)", {"A1": True}) == "CDXCIX"
+    assert calculate("=ROMAN(499,FALSE)") == "ID"
+    assert calculate("=ROMAN(499,A1)", {"A1": False}) == "ID"
+    assert calculate("=ROMAN(499,)") == "CDXCIX"
+    assert calculate("=ROMAN(499,1)") == "LDVLIV"
+    assert calculate('=ROMAN(499,"TRUE")') == "#VALUE!"
+
+
+def test_new_functions() -> None:
+    assert calculate("=BASE(255,16)") == "FF" and calculate('=DECIMAL("ff",16)') == 255
+    assert calculate("=ROMAN(499,4)") == "ID" and calculate('=ARABIC("MCMXCIV")') == 1994
+    assert calculate("=DEC2BIN(-1)") == "1111111111" and calculate('=HEX2DEC("FFFFFFFFFF")') == -1
+    assert calculate("=BITXOR(5,3)") == 6 and calculate("=BITLSHIFT(1,4)") == 16
+    assert calculate("=FACTDOUBLE(7)") == 105 and calculate("=MULTINOMIAL(2,3,4)") == 1260
+    assert calculate("=ACOSH(1)") == 0 and calculate("=COT(1)") > 0.64
+    assert calculate('=TEXTBEFORE("a,b,c",",",-1)') == "a,b"
+    assert calculate('=TEXTAFTER("a,b,c",",",2)') == "c"
+    assert calculate('=INDEX(TEXTSPLIT("a,b;c,d",",",";"),2,2)') == "d"
+    assert calculate("=INDEX(TOCOL({1,2;3,4}),3)") == 3
+    assert calculate("=MDETERM({1,2;3,4})") == -2
+    assert calculate("=SUM(TRANSPOSE({1,2,3}))") == 6
+    assert calculate("=ADDRESS(5,28,2)") == "AB$5"
+    assert calculate("=NORMDIST(0,0,1,TRUE)") == 0.5
+
+
+def test_empty_criteria_count_formulas_returning_empty_text() -> None:
+    cells = {"A1": 1, "A2": 2, "A3": '=""', "A5": "x", "B3": 30, "B4": 40}
+    # "" counts the blank A4 and the formula returning "" in A3, as COUNTBLANK
+    # does; "=" counts only the blank, and "<>" counts A3 as not blank.
+    assert calculate('=COUNTIF(A1:A5,"")', cells) == 2
+    assert calculate('=COUNTIF(A1:A5,"=")', cells) == 1
+    assert calculate('=COUNTIF(A1:A5,"<>")', cells) == 4
+    assert calculate('=COUNTIFS(A1:A5,"")', cells) == 2
+    assert calculate('=SUMIF(A1:A5,"",B1:B5)', cells) == 70
+    assert calculate('=SUMIF(A1:A5,"=",B1:B5)', cells) == 40
+
+
+def test_a_bare_ordering_operator_matches_nothing() -> None:
+    cells = {"A1": 1, "A2": 0, "A3": '=""', "A5": "x", "B1": 1, "B2": 2, "B3": 4, "B5": 16}
+    for operator in ("<", ">", "<=", ">="):
+        assert calculate(f'=COUNTIF(A1:A5,"{operator}")', cells) == 0
+        assert calculate(f'=SUMIFS(B1:B5,A1:A5,"{operator}")', cells) == 0
+    database = {f"A{r + 1}": v for r, v in enumerate(["V", 1, 0, '=""', None, "x"])}
+    database |= {f"B{r + 1}": v for r, v in enumerate(["W", 1, 2, 4, 8, 16])}
+    database |= {"D1": "V", "D2": ">", "E1": "V", "E2": ">="}
+    assert calculate("=DCOUNTA(A1:B6,2,D1:D2)", database) == 0
+    assert calculate("=DSUM(A1:B6,2,E1:E2)", database) == 0
+
+
+def test_dcount_passes_over_errors_the_other_database_functions_return() -> None:
+    cells = {"A1": "V", "A2": 1, "A3": "=NA()", "A4": 3, "C1": "V"}
+    assert calculate('=DCOUNT(A1:A4,"V",C1:C2)', cells) == 2
+    assert calculate('=DCOUNTA(A1:A4,"V",C1:C2)', cells) == 3
+    assert calculate('=DSUM(A1:A4,"V",C1:C2)', cells) == "#N/A"
+
+
+def test_textjoin_takes_several_delimiters_in_turn() -> None:
+    # The third example of Microsoft's TEXTJOIN page.
+    rows = [
+        ("Tulsa", "OK", "74133", "US"),
+        ("Seattle", "WA", "98109", "US"),
+        ("Iselin", "NJ", "08830", "US"),
+        ("Fort Lauderdale", "FL", "33309", "US"),
+        ("Tempe", "AZ", "85285", "US"),
+        ("end",),
+        (",", ",", ",", ";"),
+    ]
+    cells = {f"{'ABCD'[c]}{r}": v for r, row in enumerate(rows, 2) for c, v in enumerate(row)}
+    assert calculate("=TEXTJOIN(A8:D8, TRUE, A2:D7)", cells) == (
+        "Tulsa,OK,74133,US;Seattle,WA,98109,US;Iselin,NJ,08830,US;"
+        "Fort Lauderdale,FL,33309,US;Tempe,AZ,85285,US;end"
+    )
+    assert calculate('=TEXTJOIN({"-","/"},FALSE,1,2,3,4)') == "1-2/3-4"
+    assert calculate('=TEXTJOIN({"-","/"},FALSE,"a")') == "a"
+    assert calculate("=TEXTJOIN(A1:B1,FALSE,1,2,3)", {"A1": "-", "B1": "=NA()"}) == "#N/A"
+    assert calculate('=TEXTJOIN({"-","/"},FALSE,REPT("a",20000),REPT("b",12767))') == "#VALUE!"
