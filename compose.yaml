@@ -1,0 +1,75 @@
+# Starts both servers. Settings come from .env; see .env.example and START-SERVERS.md.
+name: mcp-servers
+
+services:
+  excel-mcp:
+    build: ./excel-mcp-server-main
+    image: excel-mcp-server
+    container_name: excel-mcp
+    init: true
+    restart: unless-stopped
+    ports: ["127.0.0.1:8017:8017"]
+    environment:
+      EXCEL_MCP_AUTH_TOKEN: ${EXCEL_MCP_AUTH_TOKEN:?Set it in .env, see .env.example}
+    volumes:
+      - ${EXCEL_FOLDER:?Set it in .env, see .env.example}:/data
+    mem_limit: 1g
+    memswap_limit: 1g
+    cpus: 2
+    pids_limit: 128
+    healthcheck:
+      # Any answer will do; without the token it is 401.
+      test:
+        - CMD
+        - /app/.venv/bin/python
+        - -c
+        - |
+          from http.client import HTTPConnection
+          server = HTTPConnection("127.0.0.1", 8017, timeout=5)
+          server.request("GET", "/mcp")
+          server.getresponse()
+      interval: 30s
+      timeout: 10s
+      start_period: 60s
+      start_interval: 2s
+
+  code-mode:
+    build: ./code-mode
+    image: code-mode
+    container_name: code-mode
+    init: true
+    restart: unless-stopped
+    depends_on:
+      excel-mcp:
+        condition: service_healthy
+        restart: true
+    ports: ["127.0.0.1:8000:8000"]
+    # start.sh sets the firewall as root, then runs the server as the user "app".
+    user: root
+    entrypoint: [/app/start.sh]
+    command: [--transport, http, --host, 0.0.0.0]
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, SETUID, SETGID]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      EXCEL_MCP_AUTH_TOKEN: ${EXCEL_MCP_AUTH_TOKEN}
+      EXCEL_MCP_URL: http://excel-mcp:8017/mcp
+      PRIVATE_SERVERS: excel-mcp:8017
+      WORKSPACE_KEEP_HOURS: ${WORKSPACE_KEEP_HOURS:-24}
+    volumes:
+      - ${WORKSPACE_FOLDER:-./code-mode/workspace}:/workspace
+    mem_limit: 2g
+    memswap_limit: 2g
+    cpus: 4
+    pids_limit: 512
+    healthcheck:
+      # Fails when the server, or any server behind it, does not answer.
+      test:
+        - CMD
+        - python
+        - -c
+        - from urllib.request import urlopen; urlopen("http://127.0.0.1:8000/health", timeout=8)
+      interval: 30s
+      timeout: 10s
+      start_period: 120s
+      start_interval: 2s

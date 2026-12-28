@@ -8,7 +8,7 @@ This folder holds two servers:
 | `code-mode` | `code-mode` | `http://127.0.0.1:8000/mcp` | One server in front of Excel, Playwright (browser) and files |
 
 Claude connects to `code-mode`, and `code-mode` connects to `excel-mcp`.
-**Always start `excel-mcp` first.** If it is not ready, `code-mode` starts without the Excel tools.
+[compose.yaml](compose.yaml) starts both in the right order.
 
 Start Docker Desktop, then run all commands in **PowerShell**.
 
@@ -20,34 +20,32 @@ Start Docker Desktop, then run all commands in **PowerShell**.
 cd C:\Users\ragul\Music\mcp-servers
 ```
 
-### 2. Build the images
+### 2. Create the settings file
+
+Skip this if `.env` already exists. Copy the example, then fill in the token and the Excel folder:
 
 ```powershell
-docker build -t excel-mcp-server .\excel-mcp-server-main
-docker build -t code-mode .\code-mode
+Copy-Item .env.example .env
+notepad .env
+```
+
+`.env` holds a secret. Git ignores it; do not share it.
+
+### 3. Build and start
+
+If you have containers from before `compose.yaml` existed, remove them first. Your files stay:
+
+```powershell
+docker rm -f code-mode excel-mcp
+```
+
+Then:
+
+```powershell
+docker compose up -d --build --wait
 ```
 
 The first build downloads about 2 GB. Later builds are much faster.
-
-### 3. Create and start the containers
-
-Run the whole block in one PowerShell window, so both containers get the same token:
-
-```powershell
-# Create a random secret token
-$env:EXCEL_MCP_AUTH_TOKEN = [guid]::NewGuid().ToString('N')
-
-# Start Excel
-docker run -d --name excel-mcp -p 127.0.0.1:8017:8017 -v "C:\Users\ragul\Documents\Excel:/data" -e EXCEL_MCP_AUTH_TOKEN excel-mcp-server
-
-# Wait until Excel is ready
-curl.exe -s -o NUL --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8017/mcp
-
-# Start code-mode
-docker run -d --init --name code-mode -p 127.0.0.1:8000:8000 -v "${PWD}\code-mode\workspace:/workspace" -e EXCEL_MCP_AUTH_TOKEN code-mode --transport http --host 0.0.0.0
-```
-
-You do not need to write the token down. The containers keep it.
 
 ### 4. Connect Claude Code
 
@@ -61,31 +59,27 @@ Then start a new Claude Code session.
 
 ## Every day
 
-Start, for example after restarting the computer:
+The servers start again by themselves after a crash, and whenever Docker Desktop starts.
+To start Docker Desktop with Windows, turn on **Settings > General > Start Docker Desktop
+when you sign in**.
 
 ```powershell
-docker start excel-mcp
-curl.exe -s -o NUL --max-time 5 --retry 30 --retry-delay 1 --retry-all-errors http://127.0.0.1:8017/mcp
-docker start code-mode
-```
-
-Stop:
-
-```powershell
-docker stop code-mode excel-mcp
+docker compose stop      # Stop. They stay stopped until you start them.
+docker compose up -d     # Start
 ```
 
 ## Check that it works
 
 ```powershell
-docker ps
-docker logs code-mode
+docker compose ps
 claude mcp list
 ```
 
-- `docker ps` shows `excel-mcp` and `code-mode` as `Up`.
-- The `code-mode` log does **not** say `Skipping server 'excel'`.
+- `docker compose ps` shows both servers as `healthy`.
 - `claude mcp list` shows `code-mode` as connected.
+
+`code-mode` is `unhealthy` when it, or a server behind it, does not answer. Docker does not
+restart it for that: run `docker compose restart code-mode`.
 
 Opening the addresses in a browser shows an error. That is normal: they only answer MCP clients.
 
@@ -98,20 +92,30 @@ Opening the addresses in a browser shows an error. That is normal: they only ans
 
 Removing the containers does not delete these files.
 
+Browser logs (`console-<time>.log`) and page snapshots (`page-<time>.yml`) in `workspace` are
+deleted after 24 hours. Other files are kept. Change the time with `WORKSPACE_KEEP_HOURS` in `.env`.
+
+## Limits
+
+- **Private addresses are blocked.** The browser can open public websites, but not `localhost`,
+  your home or company network, or cloud metadata addresses. The one exception is `excel-mcp`,
+  which asks for its token.
+- **Memory, processor and process limits** are set in `compose.yaml`. If a container restarts
+  while you use heavy pages, raise its `mem_limit` and `memswap_limit`.
+- **There is no login.** Keep `127.0.0.1` in the `ports` lines.
+
 ## Fix problems
 
 | Problem | What to do |
 | --- | --- |
-| `The container name ... is already in use` | Use the commands in [Every day](#every-day), or start over as shown below |
-| `Skipping server 'excel'` in the log | Run `docker restart code-mode` while `excel-mcp` is up |
-| `No such container` or `Unable to find image` | They were removed. Do steps 1 to 3 again |
+| `The container name ... is already in use` | Run `docker rm -f code-mode excel-mcp`, then `docker compose up -d` |
+| `code-mode` is `unhealthy` | Run `docker compose logs code-mode`, then `docker compose restart code-mode` |
+| `Set it in .env` | Do step 2 again |
 | `port is already allocated` | Another program or container uses port 8000 or 8017. Stop it first |
 | Cannot connect to the Docker daemon | Start Docker Desktop and wait until it is running |
 
-Start over, or apply a change to the code or `mcp.json`:
+Apply a change to the code, `mcp.json`, `compose.yaml` or `.env`:
 
 ```powershell
-docker rm -f code-mode excel-mcp
+docker compose up -d --build --wait
 ```
-
-Then do steps 1 to 3 again.

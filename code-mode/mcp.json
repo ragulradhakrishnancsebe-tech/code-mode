@@ -15,7 +15,7 @@
       "cwd": "${CODE_MODE_WORKSPACE:-./workspace}"
     },
     "excel": {
-      "url": "http://host.docker.internal:8017/mcp",
+      "url": "${EXCEL_MCP_URL:-http://host.docker.internal:8017/mcp}",
       "headers": { "Authorization": "Bearer ${EXCEL_MCP_AUTH_TOKEN:-}" }
     }
   },

@@ -206,6 +206,8 @@ build_server("mcp.json").run()
 - `cwd` is the folder a local server runs in. Relative paths start from the folder
   that holds the config file.
 - `timeout` limits each request to that server, in milliseconds.
+- Over HTTP, `/health` answers 200 when every server responds, and otherwise 503 with
+  the names of those that do not.
 - A server that does not start is skipped with a warning on stderr. Restart to try
   it again.
 - The `Dockerfile` installs the Playwright and filesystem servers and sets their
@@ -233,6 +235,9 @@ docker build -t code-mode .
 
 A test fails if you forget.
 
+The `Dockerfile` pins its base images by digest, so a rebuild gives the same ones. Update
+the digests from time to time to get security fixes.
+
 ## Security
 
 The model's code has no access to files, the network or other programs. It can only
@@ -241,6 +246,8 @@ call the tools, so what matters is what they can do:
 - **Filesystem** can read, change and delete anything in the folder you give it.
 - **Playwright** can open any address your computer can reach, including your
   local network.
+  `docker/start.sh` blocks private addresses with a firewall. It needs extra Docker
+  options, so the `docker run` commands above do not use it; see the comments in it.
 - **Tools that run code** bypass the sandbox. `mcp.json` excludes
   `playwright_browser_run_code_unsafe` for this reason. When you add or upgrade a
   server, look for similar tools and add them to `excludeTools`.

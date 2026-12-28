@@ -3,4 +3,5 @@
 !requirements.txt
 !mcp.json
 !src
+!docker
 **/__pycache__

@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Create settings
+        run: |
+          mkdir -m 777 excel workspace
+          printf '%s\n' EXCEL_MCP_AUTH_TOKEN=ci-token EXCEL_FOLDER=./excel WORKSPACE_FOLDER=./workspace > .env
+      - run: docker compose build
+      - name: Test code-mode, including the image
+        working-directory: code-mode
+        run: uv run --locked python -m pytest
+      - name: Start both servers and wait until they are healthy
+        run: docker compose up --detach --wait --wait-timeout 180
+      - if: always()
+        run: docker compose logs

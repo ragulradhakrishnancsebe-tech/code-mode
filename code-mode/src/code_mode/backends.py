@@ -15,6 +15,7 @@ logger = logging.getLogger(__name__)
 # Without a limit, a server that never answers would block requests forever. It
 # is generous because the first `npx` run downloads the package.
 CONNECT_TIMEOUT_SECONDS = 60
+ANSWER_TIMEOUT_SECONDS = 5
 
 
 class Backends:
@@ -40,6 +41,20 @@ class Backends:
         # Shielded so that cancelling one request does not cancel the connection.
         await asyncio.shield(self._opening[name])
         return self._clients[name]
+
+    async def unreachable(self) -> list[str]:
+        """Return the names of the servers that do not answer right now."""
+        answers = await asyncio.gather(*(self._answers(name) for name in self._clients))
+        return [name for name, ok in zip(self._clients, answers, strict=True) if not ok]
+
+    async def _answers(self, name: str) -> bool:
+        try:
+            async with asyncio.timeout(ANSWER_TIMEOUT_SECONDS):
+                # Not a ping: newer MCP versions no longer have it.
+                await (await self.get(name)).list_tools()
+                return True
+        except Exception:
+            return False
 
     @asynccontextmanager
     async def lifespan(self, _: FastMCP) -> AsyncIterator[None]:

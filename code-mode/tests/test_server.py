@@ -2,6 +2,7 @@ import asyncio
 import sys
 import time
 
+import httpx2
 import pytest
 from fastmcp import Client
 from fastmcp.exceptions import ToolError
@@ -93,3 +94,20 @@ async def test_hanging_server_is_given_up_on_once(write_config, monkeypatch):
         for _ in range(3):  # Retrying would take at least 2 seconds each time.
             await client.call_tool("search", {"query": "anything"})
         assert time.perf_counter() - start < 2
+
+
+async def test_health_reports_servers_that_do_not_answer(write_config, counter):
+    async def health(servers):
+        server = build_server(write_config(servers))
+        async with Client(server):  # Starts the backends.
+            transport = httpx2.ASGITransport(app=server.http_app())
+            async with httpx2.AsyncClient(transport=transport, base_url="http://t") as web:
+                response = await web.get("/health")
+        return response.status_code, response.json()
+
+    missing = {"command": "no-such-command-xyz"}
+    assert await health({"counter": counter}) == (200, {"unreachable": []})
+    assert await health({"counter": counter, "missing": missing}) == (
+        503,
+        {"unreachable": ["missing"]},
+    )

@@ -1,0 +1,15 @@
+# Proposes updates, so that pinned versions still get security fixes.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directories: [/code-mode, /excel-mcp-server-main]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: uv
+    directory: /code-mode
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }

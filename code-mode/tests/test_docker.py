@@ -27,6 +27,20 @@ pytestmark = pytest.mark.skipif(
 )
 
 
+# How compose.yaml starts the image.
+START_SCRIPT = [
+    *("--user", "root", "--entrypoint", "/app/start.sh"),
+    *("--cap-drop", "ALL", "--security-opt", "no-new-privileges"),
+    *("--cap-add", "NET_ADMIN", "--cap-add", "SETUID", "--cap-add", "SETGID"),
+]
+
+
+def docker(*args):
+    return subprocess.run(
+        ["docker", *args], capture_output=True, text=True, check=True
+    ).stdout.strip()
+
+
 def connect(*options):
     return Client(StdioTransport("docker", ["run", "-i", "--rm", *options, IMAGE]))
 
@@ -88,3 +102,43 @@ async def test_bundled_servers_start_without_network():
     assert "playwright_browser_navigate" in tools
     assert "filesystem_write_file" in tools
     assert "browser_run_code_unsafe" not in tools
+
+
+@pytest.fixture
+def private_site():
+    """The address of a web server on Docker's private network."""
+    serve = ["-m", "http.server", "8080", "--directory", "/app/src"]
+    name = docker("run", "-d", "--rm", "--entrypoint", "python", IMAGE, *serve)
+    try:
+        address = docker(
+            "inspect", "-f", "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}", name
+        )
+        yield f"http://{address}:8080/"
+    finally:
+        docker("rm", "-f", name)
+
+
+async def test_start_script_blocks_private_addresses(private_site):
+    code = f'return await call_tool("playwright_browser_navigate", {{"url": "{private_site}"}})'
+    async with connect() as client:  # Shows that only the firewall makes the difference.
+        result = await client.call_tool("execute", {"code": code})
+        assert "Directory listing" in result.content[0].text
+    async with connect(*START_SCRIPT) as client:
+        with pytest.raises(ToolError, match="net::ERR_"):
+            await client.call_tool("execute", {"code": code})
+
+
+def test_start_script_deletes_only_old_browser_files():
+    script = """
+        cd /workspace
+        app() { setpriv --reuid app --regid app --clear-groups "$@"; }
+        app touch -d '2 days ago' page-2026-01-01T00-00-00-000Z.yml \
+            console-2026-01-01T00-00-00-000Z.log page-notes.yml report.md
+        app touch page-2026-01-02T00-00-00-000Z.yml
+        /app/start.sh --help > /dev/null
+        sleep 1
+        ls
+    """
+    options = [*START_SCRIPT, "--entrypoint", "bash"]
+    left = docker("run", "--rm", *options, IMAGE, "-c", script).split()
+    assert left == ["page-2026-01-02T00-00-00-000Z.yml", "page-notes.yml", "report.md"]

@@ -12,6 +12,8 @@ from fastmcp.experimental.transforms.code_mode import (
     SandboxProvider,
 )
 from fastmcp.server.providers.proxy import FastMCPProxy
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 from .backends import Backends
 from .config import load_config
@@ -49,4 +51,12 @@ def build_server(
         server.mount(proxy, namespace=server_name)
     if settings.exclude_tools:
         server.disable(names=settings.exclude_tools, components={"tool"})
+
+    @server.custom_route("/health", methods=["GET"])
+    async def health(_: Request) -> JSONResponse:
+        unreachable = await backends.unreachable()
+        return JSONResponse(
+            {"unreachable": unreachable}, status_code=503 if unreachable else 200
+        )
+
     return server
